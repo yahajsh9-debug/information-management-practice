@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142b34">
+  <meta name="description" content="Practice Information Management across 11 database modules and a cumulative review.">
+  <title>Database Practice Exams</title>
+  <link rel="stylesheet" href="./style.css?v=three-themes">
+  <script src="./catalog.js" defer></script>
+  <script src="./review.js" defer></script>
+  <script src="./banks.js" defer></script>
+  <script src="./engine.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to content</a>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="#home">
+        <span class="brand-icon" aria-hidden="true">SQL</span>
+        <span>Database Practice</span>
+      </a>
+      <div class="header-actions">
+        <label class="sr-only" for="theme-select">Theme</label>
+        <select id="theme-select" class="theme-select">
+          <option value="light">Light</option>
+          <option value="charcoal">Dark</option>
+          <option value="midnight">Midnight</option>
+        </select>
+        <button id="header-context" class="header-context" type="button" hidden>Save &amp; exit</button>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <dialog id="confirmation" class="modal" aria-labelledby="confirmation-title"></dialog>
+  <noscript><p class="noscript">Enable JavaScript to open the practice exams.</p></noscript>
+</body>
+</html>
