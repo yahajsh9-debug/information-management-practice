@@ -1,5 +1,6 @@
 window.practiceEngine = (() => {
   const passMark = 700;
+  const retryGap = 10;
   const indices = length => Array.from({ length }, (_, index) => index);
 
   function shuffled(values) {
@@ -52,6 +53,7 @@ window.practiceEngine = (() => {
     return {
       examId: exam.id, mode, order, cards, current: 0,
       deadline: mode === 'testing' ? now + count * 60000 : null,
+      ...(mode === 'shuffled-training' ? { retryQueueReady: true } : {}),
       updated: now, submitted: null, expired: false
     };
   }
@@ -64,8 +66,38 @@ window.practiceEngine = (() => {
   function check(attempt, questions) {
     const card = attempt.cards[attempt.current];
     const result = grade(questions[card.questionIndex], card);
-    if (attempt.mode !== 'testing' && result !== 'unanswered') card.checked = true;
+    if (attempt.mode === 'testing' || card.checked || result === 'unanswered') return result;
+    card.checked = true;
+    if (attempt.mode === 'shuffled-training' && result === 'incorrect' && !card.retry) {
+      queueRetry(attempt, card, attempt.current);
+    }
     return result;
+  }
+
+  function queueRetry(attempt, card, afterIndex) {
+    const { cards } = attempt;
+    if (cards.some(other => other.retry && other.questionIndex === card.questionIndex)) return;
+    let insertAt = cards.indexOf(card) + 1;
+    let intervening = 0;
+    while (insertAt < cards.length && intervening < retryGap) {
+      if (!cards[insertAt].retry) intervening++;
+      insertAt++;
+    }
+    insertAt = Math.max(insertAt, afterIndex + 1);
+    while (cards[insertAt]?.retry) insertAt++;
+    cards.splice(insertAt, 0, {
+      questionIndex: card.questionIndex, order: shuffled(card.order),
+      response: [null], checked: false, marked: false, skipped: false, retry: true
+    });
+  }
+
+  function restoreRetries(attempt, questions) {
+    if (attempt.mode !== 'shuffled-training' || attempt.submitted || attempt.retryQueueReady) return false;
+    const missed = attempt.cards.filter(card =>
+      !card.retry && card.checked && grade(questions[card.questionIndex], card) === 'incorrect');
+    for (const card of missed) queueRetry(attempt, card, attempt.current);
+    attempt.retryQueueReady = true;
+    return true;
   }
 
   function remaining(attempt, now = Date.now()) {
@@ -73,23 +105,27 @@ window.practiceEngine = (() => {
   }
 
   function progress(attempt) {
-    const { cards } = attempt;
+    const originals = attempt.cards.filter(card => !card.retry);
     return {
-      total: cards.length, answered: cards.filter(card => card.response[0] !== null).length,
-      marked: cards.filter(card => card.marked).length
+      total: originals.length, answered: originals.filter(card => card.response[0] !== null).length,
+      marked: attempt.cards.filter(card => card.marked).length,
+      pendingRetries: attempt.cards.filter(card => card.retry && !card.checked && !card.skipped).length
     };
   }
 
   function summarize(attempt, questions) {
-    const items = attempt.cards.map((card, index) => {
+    const retries = new Map(attempt.cards.filter(card => card.retry).map(card => [card.questionIndex, card]));
+    const items = attempt.cards.filter(card => !card.retry).map((card, index) => {
       const question = questions[card.questionIndex];
-      return { card, index, question, result: grade(question, card) };
+      const retry = retries.get(card.questionIndex);
+      return { card, index, question, result: grade(question, card), retry, retryResult: retry ? grade(question, retry) : null };
     });
     const correct = items.filter(item => item.result === 'correct').length;
     const incorrect = items.filter(item => item.result === 'incorrect').length;
     const unanswered = items.length - correct - incorrect;
     const score = Math.round(correct * 1000 / items.length);
-    return { items, correct, incorrect, unanswered, score, passed: correct * 1000 >= passMark * items.length };
+    const recovered = items.filter(item => item.retryResult === 'correct').length;
+    return { items, correct, incorrect, unanswered, recovered, score, passed: correct * 1000 >= passMark * items.length };
   }
-  return { passMark, create, grade, check, remaining, progress, summarize };
+  return { passMark, create, grade, check, restoreRetries, remaining, progress, summarize };
 })();

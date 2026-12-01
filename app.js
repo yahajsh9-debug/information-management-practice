@@ -1,7 +1,9 @@
 (() => {
   const modules = window.databaseModules;
-  const banks = window.databaseBanks;
+  const banks = window.databaseDefinitionBanks;
+  const originalBanks = window.databaseBanks;
   const combined = modules.flatMap((_, index) => banks[index + 1]);
+  const originalCombined = modules.flatMap((_, index) => originalBanks[index + 1]);
   const exams = modules.map(([title, detail], index) => ({
     id: index + 1, title: 'Module ' + (index + 1) + ' · ' + title, subtitle: 'Module ' + (index + 1),
     detail, size: banks[index + 1].length
@@ -102,7 +104,8 @@
     return false;
   }
 
-  function questionsFor(examId) {
+  function questionsFor(examId, attempt) {
+    if (attempt && !attempt.definitionQuestions) return examId === 12 ? originalCombined : originalBanks[examId];
     return examId === 12 ? combined : banks[examId];
   }
 
@@ -130,8 +133,9 @@
       if (screen === 'reviewer' && exam.final) screen = 'exam';
       if (screen === 'results') resultFilter = 'review';
     }
-    const questions = questionsFor(exam?.id);
+    const questions = questionsFor(exam?.id, attempt);
     view = { screen, exam, questions, attempt };
+    if (screen === 'take' && engine.restoreRetries(attempt, questions)) persist(attempt);
     if (modal.open) modal.close();
     render(true);
   }
@@ -276,7 +280,7 @@
     const validSize = validCount(exam, count);
     const description = {
       training: 'Work through the module in order. Check each answer for immediate feedback.',
-      'shuffled-training': 'Draw questions in random order and get feedback after each answer.',
+      'shuffled-training': 'Get feedback after each answer. Missed questions return once after about 10 more questions, or at the end of a shorter attempt.',
       testing: 'The timer starts with the attempt. Correct answers and explanations appear after submission.'
     }[mode];
     return `<p class="mode-description">${description}</p>
@@ -331,9 +335,39 @@
     main.innerHTML = `<div class="narrow">
       ${backLink('Exam overview', destination('exam', exam.id))}
       <div class="page-intro"><p class="eyebrow">${exam.title}</p><h1>Keyword review</h1></div>
-      <dl class="surface keyword-notes">${terms.map(([term, note]) => `<div><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(note)}</dd></div>`).join('')}</dl>
+      <section aria-labelledby="quick-review-title">
+        <h2 class="review-section-title" id="quick-review-title">Quick review</h2>
+        <dl class="surface keyword-notes">${keywordRows(terms)}</dl>
+      </section>
+      <section class="glossary" aria-labelledby="glossary-title">
+        <h2 class="review-section-title" id="glossary-title">Module glossary</h2>
+        <div class="glossary-controls">
+          <label for="keyword-search">Find a term<input type="search" id="keyword-search" placeholder="Search terms or definitions"></label>
+          <p class="small muted" role="status" id="keyword-count"></p>
+        </div>
+        <dl class="surface keyword-notes" id="glossary-items"></dl>
+        <p class="surface empty-result" id="glossary-empty" hidden>No matching terms.</p>
+      </section>
       <div class="actions right"><a class="button primary" href="#setup/${exam.id}">Test Setup</a></div>
     </div>`;
+    filterGlossary('');
+  }
+
+  function keywordRows(terms) {
+    return terms.map(([term, note]) => `<div><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(note)}</dd></div>`).join('');
+  }
+
+  function filterGlossary(search) {
+    const normalize = text => text.toLowerCase().replace(/[-–—]+/g, ' ');
+    const words = normalize(search).trim().split(/\s+/).filter(Boolean);
+    const terms = window.databaseGlossary[view.exam.id];
+    const matches = terms.filter(term => words.every(word => normalize(term.join(' ')).includes(word)))
+      .sort(([first], [second]) => first.localeCompare(second, undefined, { numeric: true }));
+    const list = document.querySelector('#glossary-items');
+    list.innerHTML = keywordRows(matches);
+    list.hidden = !matches.length;
+    document.querySelector('#glossary-empty').hidden = !!matches.length;
+    document.querySelector('#keyword-count').textContent = `${matches.length} of ${terms.length} terms`;
   }
 
   function currentCard() {
@@ -372,10 +406,12 @@
   function trainingFeedback(question, card) {
     if (!card.checked) return '';
     const grade = engine.grade(question, card);
+    const retryScheduled = grade === 'incorrect' && !card.retry && view.attempt.mode === 'shuffled-training';
     return `<section class="feedback ${grade}" id="answer-feedback" tabindex="-1" aria-label="Answer feedback">
       <h3>${grade === 'correct' ? 'Correct answer' : 'Incorrect answer'}</h3>
       ${grade === 'incorrect' ? `<p><strong>Correct answer</strong> ${expected(question)}</p>` : ''}
       <p>${escapeHtml(question.explanation)}</p>
+      ${retryScheduled ? '<p>This question will return for a retry.</p>' : ''}
     </section>`;
   }
 
@@ -392,7 +428,8 @@
     const card = currentCard();
     const question = questions[card.questionIndex];
     const progress = engine.progress(attempt);
-    const title = `Question ${attempt.current + 1} of ${attempt.cards.length}`;
+    const original = attempt.order.indexOf(card.questionIndex) + 1;
+    const title = card.retry ? `Retry of Question ${original}` : `Question ${original} of ${progress.total}`;
     const training = attempt.mode !== 'testing';
     const content = `${question.code ? codeBlock(question.code) : ''}${radioOptions(question, card)}`;
     main.innerHTML = `<div class="quiz">
@@ -404,7 +441,8 @@
       ${storageNotice()}
       <div class="surface question-card">
         <div class="question-progress">
-          <div><span id="progress-label">${progressLabel(progress)}</span></div>
+          <div><span id="progress-label">${progressLabel(progress)}</span>
+          ${progress.pendingRetries ? `<span>${progress.pendingRetries} ${progress.pendingRetries === 1 ? 'retry' : 'retries'} pending</span>` : ''}</div>
           <progress id="exam-progress" aria-label="Answered questions" value="${progress.answered}" max="${progress.total}"></progress>
         </div>
         <div class="question-body">
@@ -441,7 +479,7 @@
     const { exam, questions, attempt } = view;
     const result = engine.summarize(attempt, questions);
     const items = resultFilter === 'review' ? result.items.filter(item => item.result !== 'correct') : result.items;
-    const details = items.map(({ index, question, card, result: status }) => {
+    const details = items.map(({ index, question, card, result: status, retry, retryResult }) => {
       const answerSummary = card.skipped ? '<span class="muted">Skipped</span>' : answerText(question, card.response);
       return `<article class="surface result-item"><div class="result-item-top"><span>Question ${index + 1}</span>
         <span class="status-tag ${status}">${card.skipped ? 'Skipped' : labels[status]}</span></div>
@@ -449,6 +487,7 @@
         ${question.code ? codeBlock(question.code) : ''}
         <dl class="answer-summary"><div><dt>Your answer</dt><dd>${answerSummary}</dd></div>
         <div><dt>Correct answer</dt><dd>${expected(question)}</dd></div>
+        ${retry ? `<div><dt>Retry</dt><dd>${retry.skipped ? 'Skipped' : labels[retryResult]}</dd></div>` : ''}
         </dl>
         <p>${escapeHtml(question.explanation)}</p></article>`;
     }).join('');
@@ -458,12 +497,13 @@
       <p>Completed ${timestamp(attempt.submitted)}</p>
       ${attempt.expired ? '<p>Time expired and your answers were submitted.</p>' : ''}</div>
       <section class="surface result-summary" aria-label="Score summary">
-        <div class="score"><span>Score</span><strong>${result.score}<small> / 1,000</small></strong>
+        <div class="score"><span>${attempt.mode === 'shuffled-training' ? 'First-pass score' : 'Score'}</span><strong>${result.score}<small> / 1,000</small></strong>
         </div>
         <dl class="result-stats">
           <div><dt>Correct</dt><dd class="text-correct">${result.correct}</dd></div>
           <div><dt>Incorrect</dt><dd class="text-incorrect">${result.incorrect}</dd></div>
           <div><dt>Unanswered</dt><dd>${result.unanswered}</dd></div>
+          ${attempt.cards.some(card => card.retry) ? `<div><dt>Correct on retry</dt><dd class="text-correct">${result.recovered}</dd></div>` : ''}
         </dl>
       </section>
       ${exam.final ? domainResults(result.items) : ''}
@@ -529,10 +569,10 @@
       const original = attempt.order.indexOf(card.questionIndex) + 1;
       const status = card.marked ? 'Marked' : card.skipped ? 'Skipped' : answered ? 'Answered' : 'Open';
       return `<button class="secondary overview-item" data-action="jump" data-index="${index}" ${index === attempt.current ? 'aria-current="step"' : ''}>
-        <strong>Q${original}</strong><span>${status}</span></button>`;
+        <strong>${card.retry ? 'Retry Q' : 'Q'}${original}</strong><span>${status}</span></button>`;
     }).join('');
     const unanswered = `${progress.total - progress.answered} unanswered · `;
-    const details = `${progressLabel(progress)} · ${unanswered}${progress.marked} marked for review`;
+    const details = `${progressLabel(progress)} · ${unanswered}${progress.marked} marked for review${progress.pendingRetries ? ` · ${progress.pendingRetries} ${progress.pendingRetries === 1 ? 'retry' : 'retries'} pending` : ''}`;
     const filters = `<div class="filter-group" aria-label="Filter exam summary">
       ${[['all', 'All questions'], ['unanswered', 'Unanswered'], ['marked', 'Marked for review']].map(([value, label]) =>
         `<button class="secondary" data-action="summary-filter" data-filter="${value}" aria-pressed="${filter === value}">${label}</button>`).join('')}
@@ -546,7 +586,8 @@
     const progress = engine.progress(attempt);
     const incomplete = progress.total - progress.answered;
     const unanswered = incomplete ? `<p>${incomplete} ${incomplete === 1 ? 'question is' : 'questions are'} unanswered and will receive zero points.</p>` : '';
-    dialog('Submit this exam?', `<p>${progressLabel(progress)}. Your answers will be graded and your results will open.</p>${unanswered}`,
+    const retries = progress.pendingRetries ? `<p>${progress.pendingRetries} ${progress.pendingRetries === 1 ? 'retry is' : 'retries are'} still pending.</p>` : '';
+    dialog('Submit this exam?', `<p>${progressLabel(progress)}. Your answers will be graded and your results will open.</p>${unanswered}${retries}`,
       '<button class="secondary" data-action="close">Keep working</button><button class="primary" data-action="confirm-submit">Confirm Submission</button>');
   }
 
@@ -556,6 +597,7 @@
     const questions = questionsFor(exam.id);
     const previousOrder = mode === 'testing' ? state.testingOrders[exam.id] : saved?.order;
     const attempt = engine.create(exam, questions, mode, count, previousOrder);
+    attempt.definitionQuestions = true;
     attempt.resultId = `${exam.id}-${Array.from(crypto.getRandomValues(new Uint32Array(2))).join('-')}`;
     if (mode === 'testing') state.testingOrders[exam.id] = attempt.order;
     state.attempts[exam.id] = attempt;
@@ -694,6 +736,10 @@
   });
 
   main.addEventListener('input', event => {
+    if (event.target.id === 'keyword-search') {
+      filterGlossary(event.target.value);
+      return;
+    }
     if (event.target.id !== 'custom-size') return;
     count = event.target.valueAsNumber;
     updateSetup();
