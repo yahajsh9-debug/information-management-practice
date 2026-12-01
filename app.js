@@ -9,7 +9,7 @@
     detail, size: banks[index + 1].length
   }));
   exams.push({ id: 12, title: 'Comprehensive Review', subtitle: 'Modules 1–11',
-    detail: 'A timed practice test covering all 11 modules, with a score breakdown by module.', size: combined.length, final: true });
+    detail: 'Practice all 11 modules in Training or take a timed test. See your score by module after submitting.', size: combined.length, final: true });
   const engine = window.practiceEngine;
   const main = document.querySelector('#main');
   const modal = document.querySelector('#confirmation');
@@ -201,7 +201,7 @@
 
   function renderExam() {
     const { exam, attempt } = view;
-    const available = exam.final ? 'Testing · 50, 100, or 200 questions'
+    const available = exam.final ? 'Training or Testing · 50, 100, or 200 questions'
       : `${exam.size} questions · Training, Shuffled Training, and Testing`;
     let saved = '';
     if (attempt && !attempt.submitted) {
@@ -279,7 +279,8 @@
     const { exam } = view;
     const validSize = validCount(exam, count);
     const description = {
-      training: 'Work through the module in order. Check each answer for immediate feedback.',
+      training: exam.final ? 'Practice questions from all 11 modules at your own pace. Check each answer for immediate feedback.'
+        : 'Work through the module in order. Check each answer for immediate feedback.',
       'shuffled-training': 'Get feedback after each answer. Missed questions return once after about 10 more questions, or at the end of a shorter attempt.',
       testing: 'The timer starts with the attempt. Correct answers and explanations appear after submission.'
     }[mode];
@@ -310,7 +311,7 @@
 
   function renderSetup() {
     const { exam } = view;
-    const modes = exam.final ? ['testing'] : ['training', 'shuffled-training', 'testing'];
+    const modes = exam.final ? ['training', 'testing'] : ['training', 'shuffled-training', 'testing'];
     const sizes = exam.final ? [50, 100, 200] : [...new Set([30, 50, 100, exam.size])].filter(size => size <= exam.size);
     const options = modes.map(value => `<option value="${value}" ${mode === value ? 'selected' : ''}>${labels[value]}</option>`).join('');
     const sizeOptions = sizes.map(size => `<option value="${size}" ${!customSize && count === size ? 'selected' : ''}>${size}${!exam.final && size === exam.size ? ' (full pool)' : ''}</option>`).join('');

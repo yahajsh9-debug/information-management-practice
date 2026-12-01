@@ -39,7 +39,8 @@ window.practiceEngine = (() => {
   }
 
   function create(exam, questions, mode, count, previous, now = Date.now()) {
-    const order = mode === 'training' ? indices(count) : select(questions, count, previous, exam.final);
+    const orderedTraining = mode === 'training' && !exam.final;
+    const order = orderedTraining ? indices(count) : select(questions, count, previous, exam.final);
     const cycle = shuffled([0, 1, 2, 3]);
     const positions = shuffled(order.map((_, index) => cycle[index % 4]));
     const cards = order.map((questionIndex, index) => {
