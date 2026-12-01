@@ -1,8 +1,10 @@
 (() => {
   const modules = window.databaseModules;
-  const banks = window.databaseDefinitionBanks;
+  const banks = window.databaseRevisedBanks;
+  const definitionBanks = window.databaseDefinitionBanks;
   const originalBanks = window.databaseBanks;
   const combined = modules.flatMap((_, index) => banks[index + 1]);
+  const definitionCombined = modules.flatMap((_, index) => definitionBanks[index + 1]);
   const originalCombined = modules.flatMap((_, index) => originalBanks[index + 1]);
   const exams = modules.map(([title, detail], index) => ({
     id: index + 1, title: 'Module ' + (index + 1) + ' · ' + title, subtitle: 'Module ' + (index + 1),
@@ -106,6 +108,7 @@
 
   function questionsFor(examId, attempt) {
     if (attempt && !attempt.definitionQuestions) return examId === 12 ? originalCombined : originalBanks[examId];
+    if (attempt && !attempt.revisedChoices) return examId === 12 ? definitionCombined : definitionBanks[examId];
     return examId === 12 ? combined : banks[examId];
   }
 
@@ -599,6 +602,7 @@
     const previousOrder = mode === 'testing' ? state.testingOrders[exam.id] : saved?.order;
     const attempt = engine.create(exam, questions, mode, count, previousOrder);
     attempt.definitionQuestions = true;
+    attempt.revisedChoices = true;
     attempt.resultId = `${exam.id}-${Array.from(crypto.getRandomValues(new Uint32Array(2))).join('-')}`;
     if (mode === 'testing') state.testingOrders[exam.id] = attempt.order;
     state.attempts[exam.id] = attempt;
